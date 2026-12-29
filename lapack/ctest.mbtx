@@ -1,0 +1,64 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+  "moonbitlang/core/path",
+}
+----
+
+///|
+async fn search_ancestors(start_dir : String) -> String? {
+  let mut dir = start_dir
+  for ;; {
+    let direct = "\{dir}/ctest"
+    if @fs.exists("\{direct}/lapack_test.h") {
+      return Some(direct)
+    }
+    let nested = "\{dir}/lapack/ctest"
+    if @fs.exists("\{nested}/lapack_test.h") {
+      return Some(nested)
+    }
+    let parent = @path.Path(dir).dirname().to_string()
+    if parent == dir {
+      return None
+    }
+    dir = parent
+  }
+}
+
+///|
+async fn find_ctest_dir() -> String {
+  if @env.args() is [arg0, ..] {
+    let resolved = @fs.realpath(arg0) catch { _ => arg0 }
+    let start_dir = @path.Path(resolved).dirname().to_string()
+    if search_ancestors(start_dir) is Some(found) {
+      return found
+    }
+  }
+  if search_ancestors(@fs.realpath(".")) is Some(found) {
+    return found
+  }
+  fail("unable to locate lapack/ctest directory")
+}
+
+///|
+async fn cleanup_artifacts(ctest_dir : String) -> Unit {
+  for name in @fs.readdir(ctest_dir, include_hidden=false) {
+    if name == "ctest" || name.has_suffix(".o") || name.has_suffix(".s") {
+      @fs.remove("\{ctest_dir}/\{name}", allow_missing=true)
+    }
+  }
+}
+
+///|
+fn main {
+  let ctest_dir = find_ctest_dir()
+  let make_args : Array[String] = ["run", ..@env.args()[1:]]
+  let result = @process.run("make", make_args, cwd=ctest_dir)
+  if result.exit_code != 0 {
+    println("Make run failed")
+    cleanup_artifacts(ctest_dir)
+    @env.exit(1)
+  }
+}
